@@ -1,7 +1,7 @@
 {
   "name": "EMEEG Online",
   "short_name": "EMEEG",
-  "description": "EMEEG Kumpra List and End of the Sales",
+  "description": "EMEEG End of the Sales and Sales Profit & Margin",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

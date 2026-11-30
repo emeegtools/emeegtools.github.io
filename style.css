@@ -123,3 +123,6 @@ table.t tr.click:hover{background:var(--blue-bg)}
 .toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);z-index:50;background:#0F172A;color:#fff;padding:11px 18px;border-radius:12px;font-weight:600;max-width:90vw;box-shadow:0 8px 24px rgba(0,0,0,.25)}
 .toast.bad{background:var(--red)}
 .loading{opacity:.55;pointer-events:none;transition:opacity .2s}
+/* wide tables scroll sideways on small phones */
+.card{overflow-x:auto}
+@media (max-width:420px){table.t th,table.t td{padding:8px 4px;font-size:14px}table.t th{font-size:11px}}

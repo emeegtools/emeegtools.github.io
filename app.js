@@ -1,4 +1,4 @@
-/* EMEEG Online - Kumpra List + End of the Sales (view only).
+/* EMEEG Online - End of the Sales + Sales Profit & Margin (view only).
    The data comes from Aronium on the store PC, sent here by the EMEEG Sync app. */
 (function () {
   'use strict';
@@ -23,7 +23,7 @@
   const ICON = {
     home: '<path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/>',
     eos: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
-    kumpra: '<path d="M9 6h11M9 12h11M9 18h11"/><path d="M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/>',
+    profit: '<path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/>',
     users: '<circle cx="9" cy="8" r="4"/><path d="M2 21c0-4 3-6 7-6s7 2 7 6"/><path d="M17 4a4 4 0 010 8M22 21c0-3-2-5-4-5.5"/>',
     me: '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-7 8-7s8 3 8 7"/>'
   };
@@ -124,7 +124,7 @@
   function routes() {
     const r = [{ id: 'home', label: 'Home', icon: 'home' }];
     if (can('can_eos')) r.push({ id: 'eos', label: 'End of Sales', icon: 'eos' });
-    if (can('can_kumpra')) r.push({ id: 'kumpra', label: 'Kumpra', icon: 'kumpra' });
+    if (can('can_profit')) r.push({ id: 'profit', label: 'Profit', icon: 'profit' });
     if (me.account.role === 'admin') r.push({ id: 'accounts', label: 'Accounts', icon: 'users' });
     r.push({ id: 'me', label: 'Me', icon: 'me' });
     return r;
@@ -203,10 +203,10 @@
         <div class="s">${data ? data.users.map((u) => esc(u.name) + ' ' + peso(u.total)).join(' · ') : 'No sales yet today'}</div></a>`);
       cards.push(`<div class="card kpi"><div class="l">Cash Out today</div><div class="v">${peso(data ? data.totalCashOut : 0)}</div><div class="s">${data ? data.cashOuts.length : 0} entries</div></div>`);
     }
-    if (can('can_kumpra')) {
-      const list = await attempt(() => call('eo_kumpra_list')) || [];
-      const left = list.filter((i) => !i.bought).length;
-      cards.push(`<a class="card kpi" href="#kumpra" style="text-decoration:none;color:inherit"><div class="l">Kumpra list</div><div class="v">${left} to buy</div><div class="s">${list.length - left} already bought</div></a>`);
+    if (can('can_profit')) {
+      const pr = await attempt(() => call('eo_profit_day', { p_day: today() }));
+      const pd = pr && pr.data;
+      cards.push(`<a class="card kpi" href="#profit" style="text-decoration:none;color:inherit"><div class="l">Profit today</div><div class="v ${pd && pd.profit < 0 ? 'neg' : ''}">${peso(pd ? pd.profit : 0)}</div><div class="s">${pd ? 'Margin ' + pd.margin.toFixed(1) + '%' : 'No sales yet today'}</div></a>`);
     }
     cards.push(`<div class="card kpi"><div class="l">Store data</div><div class="v" style="font-size:20px">${esc(ago(ls))}</div><div class="s">Sent by EMEEG Sync on the store PC</div></div>`);
     if (current === 'home') $('#hKpis').innerHTML = cards.join('');
@@ -338,71 +338,119 @@
     $$('tr[data-day]', body).forEach((tr) => { tr.onclick = () => { eos.mode = 'day'; eos.day = tr.dataset.day; drawEos(); }; });
   }
 
-  // ---------------------------------------------------------------- Kumpra List (open lists of the Kumpra List app; tick only)
-  const kum = { items: [], cats: [] };
-  pages.kumpra = (main) => {
-    kum.cats = [...((me.store && me.store.categories) || [])];
+  // ---------------------------------------------------------------- Sales Profit & Margin (view only)
+  const pf = { mode: 'day', day: null, month: null };
+  const pct = (n) => (Number(n) || 0).toFixed(1) + '%';
+  const margin = (sales, profit) => (Number(sales) ? (Number(profit) * 100 / Number(sales)) : 0);
+  pages.profit = (main) => {
+    if (!pf.day) pf.day = today();
+    if (!pf.month) pf.month = today().slice(0, 7);
     main.innerHTML = `
       <div class="head">
-        <div><h1>Kumpra List</h1><div class="sub">Lists are made in the Kumpra List app at the store. Tick what you have bought.</div></div>
+        <div><h1>Sales Profit &amp; Margin</h1><div class="sub">From Aronium: sales minus the cost price of what was sold</div></div>
+        <div class="seg" id="pMode"><button data-m="day">Day</button><button data-m="month">Month</button></div>
       </div>
-      <div id="kLists"><div class="card empty">Loading…</div></div>
-      <p class="small muted mt">Your ticks go back to the Kumpra List app at the store within about a minute. Only open lists are shown.</p>`;
-    loadKumpra();
-    every(20000, loadKumpra);
+      <div id="pBar" class="row" style="margin-bottom:14px"></div>
+      <div id="pBody"></div>`;
+    $$('#pMode button').forEach((b) => { b.onclick = () => { pf.mode = b.dataset.m; drawProfit(); }; });
+    drawProfit();
+    every(60000, () => { if (pf.mode === 'day' && pf.day === today()) loadProfitDay(true); });
   };
-
-  async function loadKumpra() {
-    const items = await attempt(() => call('eo_kumpra_list'));
-    if (items && current === 'kumpra') drawKumpra(items);
-  }
-  function byCategory(items) {
-    const order = [...kum.cats];
-    for (const i of items) if (!order.includes(i.category)) order.push(i.category);
-    const others = order.indexOf('Others');
-    if (others >= 0) { order.splice(others, 1); order.push('Others'); }
-    return order.map((c) => ({ cat: c, items: items.filter((i) => i.category === c) })).filter((g) => g.items.length);
-  }
-  function byList(items) {
-    const lists = [];
-    for (const i of items) {
-      let l = lists.find((x) => x.id === i.list_id);
-      if (!l) { l = { id: i.list_id, title: i.list_title || 'Kumpra', date: i.list_date, items: [] }; lists.push(l); }
-      l.items.push(i);
+  function drawProfit() {
+    $$('#pMode button').forEach((b) => b.classList.toggle('on', b.dataset.m === pf.mode));
+    const bar = $('#pBar');
+    if (pf.mode === 'day') {
+      bar.innerHTML = `<div class="datebar">
+          <button class="btn icon" id="pPrev" aria-label="Day before">‹</button>
+          <input class="input" type="date" id="pDate" value="${esc(pf.day)}" max="${today()}">
+          <button class="btn icon" id="pNext" aria-label="Next day">›</button>
+          <button class="btn" id="pToday">Today</button></div>`;
+      const set = (d) => { pf.day = d; $('#pDate').value = d; loadProfitDay(); };
+      $('#pDate').onchange = (e) => { if (e.target.value) set(e.target.value); };
+      $('#pPrev').onclick = () => set(addDays(pf.day, -1));
+      $('#pNext').onclick = () => { if (pf.day < today()) set(addDays(pf.day, 1)); };
+      $('#pToday').onclick = () => set(today());
+      loadProfitDay();
+    } else {
+      bar.innerHTML = `<div class="datebar">
+          <button class="btn icon" id="pmPrev" aria-label="Month before">‹</button>
+          <input class="input" type="month" id="pMonth" value="${esc(pf.month)}">
+          <button class="btn icon" id="pmNext" aria-label="Next month">›</button></div>`;
+      const shift = (n) => { const d = new Date(pf.month + '-15T12:00:00'); d.setMonth(d.getMonth() + n); pf.month = ymd(d).slice(0, 7); $('#pMonth').value = pf.month; loadProfitMonth(); };
+      $('#pMonth').onchange = (e) => { if (e.target.value) { pf.month = e.target.value; loadProfitMonth(); } };
+      $('#pmPrev').onclick = () => shift(-1);
+      $('#pmNext').onclick = () => shift(1);
+      loadProfitMonth();
     }
-    return lists;
   }
-  const shortTime = (iso) => iso ? new Date(iso).toLocaleString('en-PH', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
-  function drawKumpra(items) {
-    kum.items = items;
-    const box = $('#kLists');
-    if (!box) return;
-    const lists = byList(items);
-    if (!lists.length) { box.innerHTML = '<div class="card empty">No open Kumpra list.<br>Make a list in the Kumpra List app at the store.</div>'; return; }
-    box.innerHTML = lists.map((l) => {
-      const left = l.items.filter((i) => !i.bought).length;
-      return `<div class="card klist">
-        <div class="klist-head">
-          <div><h2>${esc(l.title)}</h2><div class="small muted">${l.date ? esc(niceDate(String(l.date).slice(0, 10))) : ''}</div></div>
-        </div>
-        <div class="kbar"><b>${left}</b> to buy · <span class="muted">${l.items.length - left} bought</span>
-          <div class="kprog"><span style="width:${Math.round((l.items.length - left) * 100 / l.items.length)}%"></span></div></div>
-        ${byCategory(l.items).map((g) => `
-          <div class="kgroup"><h3><span>${esc(g.cat)}</span><span class="muted">${g.items.filter((i) => !i.bought).length} left</span></h3>
-            ${g.items.map((i) => `<div class="kitem${i.bought ? ' bought' : ''}">
-              <label><input type="checkbox" data-id="${i.id}" ${i.bought ? 'checked' : ''}><span><span class="nm">${esc(i.name)}</span>
-              ${i.bought ? `<br><span class="by">✓ ${esc(i.bought_by || '')}${i.bought_at ? ' · ' + esc(shortTime(i.bought_at)) : ''}</span>` : ''}</span></label></div>`).join('')}
-          </div>`).join('')}
+  function kpis(sales, cost, profit, noCost, sub) {
+    const m = margin(sales, profit);
+    return `<div class="grid kpis">
+      <div class="card kpi"><div class="l">Sales</div><div class="v">${peso(sales)}</div><div class="s">${sub || ''}</div></div>
+      <div class="card kpi"><div class="l">Cost</div><div class="v">${peso(cost)}</div><div class="s">cost price of items sold</div></div>
+      <div class="card kpi"><div class="l">Gross Profit</div><div class="v ${profit < 0 ? 'neg' : ''}">${peso(profit)}</div><div class="s">Sales − Cost</div></div>
+      <div class="card kpi"><div class="l">Margin</div><div class="v ${m < 0 ? 'neg' : ''}">${pct(m)}</div><div class="s">profit for every ₱100 sold: ${peso(m)}</div></div>
+    </div>
+    ${Number(noCost) ? `<div class="warn mt">${peso(noCost)} of sales are items with <b>no cost price</b> in Aronium, so they are not counted above. Set their Cost in Aronium to include them.</div>` : ''}`;
+  }
+  function catTable(byCat) {
+    const rows = Object.entries(byCat || {}).filter(([, c]) => Number(c.sales) || Number(c.noCost));
+    if (!rows.length) return '<div class="empty">No sales</div>';
+    const t = rows.reduce((a, [, c]) => ({ sales: a.sales + Number(c.sales), cost: a.cost + Number(c.cost), profit: a.profit + Number(c.profit) }), { sales: 0, cost: 0, profit: 0 });
+    return `<table class="t"><thead><tr><th>Category</th><th class="n">Sales</th><th class="n">Cost</th><th class="n">Profit</th><th class="n">Margin</th></tr></thead><tbody>
+      ${rows.map(([n, c]) => `<tr><td>${esc(n)}</td><td class="n">${num(c.sales)}</td><td class="n">${num(c.cost)}</td><td class="n ${c.profit < 0 ? 'neg' : ''}">${num(c.profit)}</td><td class="n">${pct(margin(c.sales, c.profit))}</td></tr>`).join('')}
+      <tr class="total"><td>Total</td><td class="n">${num(t.sales)}</td><td class="n">${num(t.cost)}</td><td class="n">${num(t.profit)}</td><td class="n">${pct(margin(t.sales, t.profit))}</td></tr></tbody></table>`;
+  }
+  async function loadProfitDay(quiet) {
+    const body = $('#pBody');
+    if (!body) return;
+    if (!quiet) body.innerHTML = '<div class="card empty">Loading…</div>';
+    const r = await attempt(() => call('eo_profit_day', { p_day: pf.day }));
+    if (!r || current !== 'profit' || pf.mode !== 'day') return;
+    const d = r.data;
+    if (!d) {
+      body.innerHTML = `<div class="card empty"><b>No sales for ${esc(niceDate(pf.day))}.</b>${r.prev ? `<p><button class="btn" id="pGoPrev">Go to ${esc(niceDate(r.prev))}</button></p>` : ''}</div>`;
+      const gp = $('#pGoPrev');
+      if (gp) gp.onclick = () => { pf.day = r.prev; $('#pDate').value = pf.day; loadProfitDay(); };
+      return;
+    }
+    const prodRows = (list, withCost = true) => list.map((p) => `<tr><td>${esc(p.name)}</td><td class="n">${num(p.qty).replace(/\.00$/, '')}</td><td class="n">${num(p.sales)}</td>${withCost ? `<td class="n ${p.profit < 0 ? 'neg' : ''}">${num(p.profit)}</td><td class="n">${pct(margin(p.sales, p.profit))}</td>` : ''}</tr>`).join('');
+    body.innerHTML = kpis(d.sales, d.cost, d.profit, d.salesNoCost, 'items with a cost price · updated ' + ago(r.updated_at)) + `
+      <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(320px,1fr));margin-top:14px">
+        <div class="card"><h2>By category</h2>${catTable(d.byCategory)}</div>
+        <div class="card"><h2>Top products by profit</h2>
+          ${d.topProducts.length ? `<table class="t"><thead><tr><th>Product</th><th class="n">Qty</th><th class="n">Sales</th><th class="n">Profit</th><th class="n">Margin</th></tr></thead><tbody>${prodRows(d.topProducts)}</tbody></table>` : '<div class="empty">No products with a cost price</div>'}</div>
+        ${d.lowProducts && d.lowProducts.length ? `<div class="card"><h2>Sold below cost ⚠</h2><table class="t"><thead><tr><th>Product</th><th class="n">Qty</th><th class="n">Sales</th><th class="n">Profit</th><th class="n">Margin</th></tr></thead><tbody>${prodRows(d.lowProducts)}</tbody></table><p class="small muted mt">Check the price or the cost of these items in Aronium.</p></div>` : ''}
+        ${d.noCostProducts && d.noCostProducts.length ? `<div class="card"><h2>No cost price in Aronium</h2><table class="t"><thead><tr><th>Product</th><th class="n">Qty</th><th class="n">Sales</th></tr></thead><tbody>${prodRows(d.noCostProducts, false)}</tbody></table></div>` : ''}
+      </div>
+      <p class="small muted mt">Cost comes from each product's Cost in Aronium. Keep it up to date (Purchases in Aronium update it) for a correct profit.</p>`;
+  }
+  async function loadProfitMonth() {
+    const body = $('#pBody');
+    body.innerHTML = '<div class="card empty">Loading…</div>';
+    const rows = await attempt(() => call('eo_profit_month', { p_month: pf.month }));
+    if (!rows || current !== 'profit' || pf.mode !== 'month') return;
+    if (!rows.length) { body.innerHTML = `<div class="card empty">No sales online for ${esc(monthName(pf.month))}.</div>`; return; }
+    const sum = (k) => rows.reduce((a, r) => a + Number(r[k] || 0), 0);
+    const tS = sum('sales'), tC = sum('cost'), tP = sum('profit'), tN = sum('salesNoCost');
+    const byCat = {};
+    for (const c of (me.store && me.store.categories) || []) byCat[c] = { sales: 0, cost: 0, profit: 0, noCost: 0 };
+    for (const r of rows) for (const [c, v] of Object.entries(r.byCategory || {})) {
+      const x = byCat[c] || (byCat[c] = { sales: 0, cost: 0, profit: 0, noCost: 0 });
+      x.sales += Number(v.sales); x.cost += Number(v.cost); x.profit += Number(v.profit); x.noCost += Number(v.noCost);
+    }
+    body.innerHTML = kpis(tS, tC, tP, tN, `${rows.length} day(s) · ${esc(monthName(pf.month))}`) + `
+      <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(320px,1fr));margin-top:14px">
+        <div class="card"><h2>Each day <span class="small muted">(tap a day to open it)</span></h2>
+          <table class="t"><thead><tr><th>Day</th><th class="n">Sales</th><th class="n">Profit</th><th class="n">Margin</th></tr></thead><tbody>
+          ${rows.map((r) => `<tr class="click" data-day="${esc(r.day)}"><td>${esc(new Date(r.day + 'T12:00:00').toLocaleDateString('en-PH', { weekday: 'short', month: 'short', day: 'numeric' }))}</td>
+            <td class="n">${num(r.sales)}</td><td class="n ${r.profit < 0 ? 'neg' : ''}">${num(r.profit)}</td><td class="n">${pct(margin(r.sales, r.profit))}</td></tr>`).join('')}
+          <tr class="total"><td>Total</td><td class="n">${num(tS)}</td><td class="n">${num(tP)}</td><td class="n">${pct(margin(tS, tP))}</td></tr></tbody></table></div>
+        <div class="card"><h2>By category</h2>${catTable(byCat)}</div>
       </div>`;
-    }).join('');
-    $$('input[data-id]', box).forEach((c) => {
-      c.onchange = async () => {
-        c.closest('.kitem').classList.toggle('bought', c.checked);
-        const r = await attempt(() => call('eo_kumpra_set', { p_id: Number(c.dataset.id), p_bought: c.checked }));
-        if (r) drawKumpra(r); else c.checked = !c.checked;
-      };
-    });
+    $$('tr[data-day]', body).forEach((tr) => { tr.onclick = () => { pf.mode = 'day'; pf.day = tr.dataset.day; drawProfit(); }; });
   }
+
   // ---------------------------------------------------------------- Accounts (admin)
   let accounts = [];
   pages.accounts = async (main) => {
@@ -410,7 +458,7 @@
       <div class="head"><div><h1>Accounts</h1><div class="sub">Who can log in, and what they can see</div></div>
         <button class="btn primary" id="aNew">+ New account</button></div>
       <div class="card" id="aList"><div class="empty">Loading…</div></div>
-      <p class="small muted">Staff can always add to the Kumpra List if “Kumpra List” is ticked. Only tick “End of the Sales” for people who may see the sales.</p>`;
+      <p class="small muted">Staff only see what is ticked for them. Admins see everything.</p>`;
     $('#aNew').onclick = () => editAccount(null);
     const r = await attempt(() => call('eo_accounts_list'));
     if (r) drawAccounts(r);
@@ -423,14 +471,14 @@
       ${list.map((a) => `<tr>
         <td><b>${esc(a.full_name || '—')}</b>${a.id === me.account.id ? ' <span class="small muted">(you)</span>' : ''}</td>
         <td>${esc(a.username)}</td>
-        <td>${a.role === 'admin' ? '<span class="chip admin">Admin · everything</span>' : [a.can_kumpra ? '<span class="chip ok">Kumpra</span>' : '', a.can_eos ? '<span class="chip ok">End of Sales</span>' : ''].join(' ') || '<span class="chip">nothing</span>'}
+        <td>${a.role === 'admin' ? '<span class="chip admin">Admin · everything</span>' : [a.can_eos ? '<span class="chip ok">End of Sales</span>' : '', a.can_profit ? '<span class="chip ok">Profit</span>' : ''].join(' ') || '<span class="chip">nothing</span>'}
           ${a.active ? '' : ' <span class="chip off">turned off</span>'}</td>
         <td class="n"><button class="btn" data-edit="${a.id}">Edit</button></td></tr>`).join('')}</tbody></table>`;
     $$('[data-edit]', el).forEach((b) => { b.onclick = () => editAccount(accounts.find((a) => a.id === Number(b.dataset.edit))); });
   }
   function editAccount(a) {
     const isNew = !a;
-    a = a || { username: '', full_name: '', role: 'staff', raw_can_kumpra: true, raw_can_eos: false, active: true };
+    a = a || { username: '', full_name: '', role: 'staff', raw_can_eos: true, raw_can_profit: false, active: true };
     const dlg = $('#dlg');
     dlg.innerHTML = `<form method="dialog" id="accForm">
       <h2>${isNew ? 'New account' : 'Edit ' + esc(a.username)}</h2>
@@ -439,8 +487,8 @@
       <label class="field">${isNew ? 'Password (6+ characters)' : 'New password (leave empty to keep)'}<input class="input" name="password" type="text" autocomplete="off" ${isNew ? 'required minlength="6"' : ''}></label>
       <label class="field">Role<select class="input" name="role"><option value="staff">Staff</option><option value="admin">Admin (everything, incl. accounts)</option></select></label>
       <div id="perm">
-        <label class="check"><input type="checkbox" name="can_kumpra" ${a.raw_can_kumpra ? 'checked' : ''}> Kumpra List</label>
-        <label class="check mt"><input type="checkbox" name="can_eos" ${a.raw_can_eos ? 'checked' : ''}> End of the Sales (sees the sales)</label>
+        <label class="check"><input type="checkbox" name="can_eos" ${a.raw_can_eos ? 'checked' : ''}> End of the Sales</label>
+        <label class="check mt"><input type="checkbox" name="can_profit" ${a.raw_can_profit ? 'checked' : ''}> Sales Profit &amp; Margin</label>
       </div>
       <label class="check"><input type="checkbox" name="active" ${a.active ? 'checked' : ''}> Can log in</label>
       <div class="err" id="accErr" hidden></div>
@@ -456,7 +504,7 @@
       e.preventDefault();
       if (!f.reportValidity()) return;
       const p = { id: isNew ? null : a.id, username: f.username.value.trim(), full_name: f.full_name.value.trim(), password: f.password.value,
-        role: f.role.value, can_kumpra: f.can_kumpra.checked, can_eos: f.can_eos.checked, active: f.active.checked };
+        role: f.role.value, can_kumpra: false, can_eos: f.can_eos.checked, can_profit: f.can_profit.checked, active: f.active.checked };
       try { drawAccounts(await call('eo_account_save', { p })); dlg.close(); toast('Saved'); } catch (ex) { $('#accErr').textContent = ex.message; $('#accErr').hidden = false; }
     };
     const del = $('#accDel');
@@ -494,7 +542,7 @@
   };
 
   // ---------------------------------------------------------------- start
-  document.addEventListener('visibilitychange', () => { if (!document.hidden && me) { refreshMe(); if (current === 'kumpra') loadKumpra(); } });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && me) refreshMe(); });
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
   start();
 })();
