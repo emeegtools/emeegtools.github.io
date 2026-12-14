@@ -1,0 +1,8 @@
+[{
+  "relation": ["delegate_permission/common.handle_all_urls"],
+  "target": {
+    "namespace": "android_app",
+    "package_name": "com.emeeg.nightpos",
+    "sha256_cert_fingerprints": ["5A:24:9D:7B:A7:0B:B3:ED:20:DA:31:0F:C0:DE:B3:A0:50:81:AC:66:E7:75:6C:F2:7E:3D:2F:23:D4:3A:0D:E4"]
+  }
+}]
