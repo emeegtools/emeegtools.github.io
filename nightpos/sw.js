@@ -1,5 +1,5 @@
 // EMEEG Night POS — offline cache. Bump VERSION when you update the app.
-const VERSION = 'np-v3';
+const VERSION = 'np-v4';
 const SHELL = ['./', './index.html', './manifest.json', './icon.svg', './icon-192.png', './icon-512.png',
   'https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js'];
 self.addEventListener('install', e => {
