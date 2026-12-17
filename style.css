@@ -126,3 +126,23 @@ table.t tr.click:hover{background:var(--blue-bg)}
 /* wide tables scroll sideways on small phones */
 .card{overflow-x:auto}
 @media (max-width:420px){table.t th,table.t td{padding:8px 4px;font-size:14px}table.t th{font-size:11px}}
+
+/* Fast Moving */
+.fm-controls{display:flex;flex-direction:column;gap:10px}
+.fm-seg{flex-wrap:wrap}
+.fm-cat{width:auto;min-width:180px}
+.fm-card{padding:6px 16px}
+.fm-row{display:flex;align-items:center;gap:14px;padding:12px 0;border-bottom:1px solid var(--line)}
+.fm-row:last-child{border-bottom:0}
+.fm-rank{width:34px;height:34px;border-radius:50%;background:var(--soft);color:var(--muted);font-weight:800;display:flex;align-items:center;justify-content:center;flex:none;font-size:15px}
+.fm-top .fm-rank{background:#FACC15;color:#0F1E4A}
+.fm-main{flex:1;min-width:0}
+.fm-name{font-weight:700;overflow-wrap:anywhere}
+.fm-meta{font-size:12px;color:var(--muted);margin-top:3px}
+.fm-bar{height:6px;background:var(--soft);border-radius:99px;margin-top:7px;overflow:hidden}
+.fm-bar span{display:block;height:100%;background:var(--blue);border-radius:99px}
+.fm-top .fm-bar span{background:#F59E0B}
+.fm-nums{text-align:right;flex:none;display:flex;flex-direction:column;gap:2px}
+.fm-nums b{font-size:18px;font-variant-numeric:tabular-nums}
+.fm-nums span{font-size:12px;color:var(--muted);white-space:nowrap}
+@media (max-width:420px){.fm-seg button{padding:8px 10px;font-size:14px}.fm-nums b{font-size:16px}}

@@ -1,4 +1,4 @@
-/* EMEEG Online - End of the Sales + Sales Profit & Margin (view only).
+/* EMEEG Online - End of the Sales, Sales Profit & Margin, Fast Moving items (view only).
    The data comes from Aronium on the store PC, sent here by the EMEEG Sync app. */
 (function () {
   'use strict';
@@ -24,6 +24,7 @@
     home: '<path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/>',
     eos: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
     profit: '<path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/>',
+    fast: '<path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"/>',
     users: '<circle cx="9" cy="8" r="4"/><path d="M2 21c0-4 3-6 7-6s7 2 7 6"/><path d="M17 4a4 4 0 010 8M22 21c0-3-2-5-4-5.5"/>',
     me: '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-7 8-7s8 3 8 7"/>'
   };
@@ -123,17 +124,18 @@
   const can = (k) => me && me.account && me.account[k];
   function routes() {
     const r = [{ id: 'home', label: 'Home', icon: 'home' }];
-    if (can('can_eos')) r.push({ id: 'eos', label: 'End of Sales', icon: 'eos' });
+    if (can('can_eos')) r.push({ id: 'eos', label: 'End of Sales', short: 'Sales', icon: 'eos' });
     if (can('can_profit')) r.push({ id: 'profit', label: 'Profit', icon: 'profit' });
+    if (can('can_eos')) r.push({ id: 'fast', label: 'Fast Moving', short: 'Fast', icon: 'fast' });
     if (me.account.role === 'admin') r.push({ id: 'accounts', label: 'Accounts', icon: 'users' });
     r.push({ id: 'me', label: 'Me', icon: 'me' });
     return r;
   }
   function drawShell() {
     $('#storeName').textContent = (me.store && me.store.name) || CFG.storeName || 'EMEEG';
-    const links = routes().map((r) => `<a href="#${r.id}" data-r="${r.id}">${svg(r.icon)}<span>${esc(r.label)}</span></a>`).join('');
-    $('#tabs').innerHTML = links;
-    $('#bottom').innerHTML = links;
+    const link = (r, short) => `<a href="#${r.id}" data-r="${r.id}">${svg(r.icon)}<span>${esc(short ? (r.short || r.label) : r.label)}</span></a>`;
+    $('#tabs').innerHTML = routes().map((r) => link(r, false)).join('');
+    $('#bottom').innerHTML = routes().map((r) => link(r, true)).join('');
     drawSyncInfo();
   }
   function drawSyncInfo() {
@@ -449,6 +451,85 @@
         <div class="card"><h2>By category</h2>${catTable(byCat)}</div>
       </div>`;
     $$('tr[data-day]', body).forEach((tr) => { tr.onclick = () => { pf.mode = 'day'; pf.day = tr.dataset.day; drawProfit(); }; });
+  }
+
+  // ---------------------------------------------------------------- Fast Moving items (view only)
+  const fm = { period: '7', from: null, to: null, sort: 'qty', cat: '' };
+  function fmRange() {
+    const t = today();
+    if (fm.period === 'today') return [t, t];
+    if (fm.period === '7') return [addDays(t, -6), t];
+    if (fm.period === '30') return [addDays(t, -29), t];
+    if (fm.period === 'month') return [t.slice(0, 8) + '01', t];
+    return [fm.from || addDays(t, -6), fm.to || t];
+  }
+  const shortDate = (d) => new Date(d + 'T12:00:00').toLocaleDateString('en-PH', { month: 'short', day: 'numeric' });
+  pages.fast = (main) => {
+    const cats = (me.store && me.store.categories) || [];
+    main.innerHTML = `
+      <div class="head">
+        <div><h1>Top 30 Fast Moving Items</h1><div class="sub">The items sold the most, from Aronium</div></div>
+      </div>
+      <div class="fm-controls">
+        <div class="seg fm-seg" id="fmPeriod">
+          <button data-p="today">Today</button><button data-p="7">7 days</button><button data-p="30">30 days</button><button data-p="month">This month</button><button data-p="custom">Pick dates</button>
+        </div>
+        <div class="row" id="fmCustom" hidden>
+          <label class="field">From<input class="input" type="date" id="fmFrom"></label>
+          <label class="field">To<input class="input" type="date" id="fmTo" max="${today()}"></label>
+        </div>
+        <div class="row">
+          <div class="seg" id="fmSort"><button data-s="qty">Most sold (qty)</button><button data-s="sales">Highest sales (₱)</button></div>
+          <select class="input fm-cat" id="fmCat"><option value="">All categories</option>${cats.concat(['Others']).map((c) => `<option>${esc(c)}</option>`).join('')}</select>
+        </div>
+      </div>
+      <div id="fmInfo" class="small muted" style="margin:10px 0 12px"></div>
+      <div id="fmList"><div class="card empty">Loading…</div></div>
+      <p class="small muted mt">Quantity is the number sold (pieces, kilos, sacks… as set in Aronium); refunds are taken away. Up to the last 60 days are kept online.</p>`;
+    $$('#fmPeriod button').forEach((b) => { b.onclick = () => { fm.period = b.dataset.p; drawFmControls(); loadFast(); }; });
+    $$('#fmSort button').forEach((b) => { b.onclick = () => { fm.sort = b.dataset.s; drawFmControls(); loadFast(); }; });
+    $('#fmCat').value = fm.cat;
+    $('#fmCat').onchange = (e) => { fm.cat = e.target.value; loadFast(); };
+    const [f, t] = fmRange();
+    $('#fmFrom').value = fm.from || f; $('#fmTo').value = fm.to || t;
+    $('#fmFrom').onchange = (e) => { fm.from = e.target.value; loadFast(); };
+    $('#fmTo').onchange = (e) => { fm.to = e.target.value; loadFast(); };
+    drawFmControls();
+    loadFast();
+    every(120000, () => loadFast(true));
+  };
+  function drawFmControls() {
+    $$('#fmPeriod button').forEach((b) => b.classList.toggle('on', b.dataset.p === fm.period));
+    $$('#fmSort button').forEach((b) => b.classList.toggle('on', b.dataset.s === fm.sort));
+    $('#fmCustom').hidden = fm.period !== 'custom';
+  }
+  async function loadFast(quiet) {
+    const list = $('#fmList');
+    if (!list) return;
+    let [from, to] = fmRange();
+    if (from > to) [from, to] = [to, from];
+    if (!quiet) list.innerHTML = '<div class="card empty">Loading…</div>';
+    const r = await attempt(() => call('eo_fast_moving', { p_from: from, p_to: to, p_sort: fm.sort, p_category: fm.cat, p_limit: 30 }));
+    if (!r || current !== 'fast') return;
+    $('#fmInfo').textContent = `${from === to ? niceDate(from) : shortDate(from) + ' – ' + shortDate(to)} · ${r.days} day(s) with sales${fm.cat ? ' · ' + fm.cat : ''}`;
+    const items = r.items || [];
+    if (!items.length) {
+      list.innerHTML = `<div class="card empty">No items sold in this period.${r.first_day ? `<br><span class="small">Items are online from ${esc(niceDate(r.first_day))}.</span>` : '<br><span class="small">EMEEG Sync 1.4 on the store PC sends the items.</span>'}</div>`;
+      return;
+    }
+    const key = fm.sort === 'sales' ? 'sales' : 'qty';
+    const top = Math.max(...items.map((i) => Number(i[key]) || 0)) || 1;
+    const q = (n) => (Number(n) || 0).toLocaleString('en-PH', { maximumFractionDigits: 2 });
+    list.innerHTML = `<div class="card fm-card">${items.map((it, i) => `
+      <div class="fm-row${i < 3 ? ' fm-top' : ''}">
+        <div class="fm-rank">${i + 1}</div>
+        <div class="fm-main">
+          <div class="fm-name">${esc(it.name)}</div>
+          <div class="fm-meta"><span class="chip">${esc(it.category)}</span> sold on ${it.days} of ${r.days} day(s)</div>
+          <div class="fm-bar"><span style="width:${Math.max(2, Math.round((Number(it[key]) || 0) * 100 / top))}%"></span></div>
+        </div>
+        <div class="fm-nums"><b>${fm.sort === 'sales' ? peso(it.sales) : q(it.qty)}</b><span>${fm.sort === 'sales' ? q(it.qty) + ' sold' : 'sold · ' + peso(it.sales)}</span></div>
+      </div>`).join('')}</div>`;
   }
 
   // ---------------------------------------------------------------- Accounts (admin)
