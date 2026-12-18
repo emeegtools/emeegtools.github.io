@@ -146,3 +146,34 @@ table.t tr.click:hover{background:var(--blue-bg)}
 .fm-nums b{font-size:18px;font-variant-numeric:tabular-nums}
 .fm-nums span{font-size:12px;color:var(--muted);white-space:nowrap}
 @media (max-width:420px){.fm-seg button{padding:8px 10px;font-size:14px}.fm-nums b{font-size:16px}}
+
+/* Inventory */
+.inv-controls{display:flex;flex-direction:column;gap:10px}
+.inv-search{max-width:520px}
+.inv-sel{width:auto;min-width:170px}
+.inv-seg{flex-wrap:wrap;align-self:flex-start}
+.kpi-link{cursor:pointer;text-decoration:none;color:inherit}
+.kpi-link:hover{border-color:#93C5FD}
+.warn-t{color:#B45309}
+.inv-card{padding:4px 16px}
+.inv-row{display:flex;align-items:center;gap:14px;padding:12px 0;border-bottom:1px solid var(--line)}
+.inv-row:last-child{border-bottom:0}
+.inv-main{flex:1;min-width:0}
+.inv-name{font-weight:700;overflow-wrap:anywhere}
+.inv-meta{font-size:12px;color:var(--muted);margin-top:4px}
+.inv-nums{text-align:right;flex:none;display:flex;flex-direction:column;gap:2px}
+.inv-nums b{font-size:20px;font-variant-numeric:tabular-nums}
+.inv-nums span{font-size:12px;color:var(--muted);white-space:nowrap}
+.st{display:inline-block;padding:1px 8px;border-radius:999px;font-weight:700;font-size:11px}
+.st-ok{background:var(--green-bg);color:var(--green)}
+.st-low{background:var(--amber-bg);color:var(--amber)}
+.st-out{background:var(--red-bg);color:var(--red)}
+.st-neg{background:#7F1D1D;color:#fff}
+
+/* Stock In log */
+.seg a{display:inline-flex;align-items:center;border:0;background:none;padding:8px 14px;border-radius:8px;font-weight:600;color:var(--muted);text-decoration:none}
+.seg a.on{background:#fff;color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.12)}
+.sl-day{font-weight:800;font-size:14px;color:var(--blue-d);margin:16px 2px 8px;text-transform:uppercase;letter-spacing:.03em}
+.sl-time{width:46px;flex:none;font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums}
+.pos{color:var(--green)}
+.sl-typo{opacity:.55}

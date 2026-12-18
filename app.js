@@ -1,4 +1,4 @@
-/* EMEEG Online - End of the Sales, Sales Profit & Margin, Fast Moving items (view only).
+/* EMEEG Online - End of the Sales, Sales Profit & Margin, Fast Moving items, Inventory (view only).
    The data comes from Aronium on the store PC, sent here by the EMEEG Sync app. */
 (function () {
   'use strict';
@@ -25,6 +25,7 @@
     eos: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
     profit: '<path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/>',
     fast: '<path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"/>',
+    stock: '<path d="M21 8l-9-5-9 5 9 5 9-5z"/><path d="M3 8v8l9 5 9-5V8"/><path d="M12 13v8"/>',
     users: '<circle cx="9" cy="8" r="4"/><path d="M2 21c0-4 3-6 7-6s7 2 7 6"/><path d="M17 4a4 4 0 010 8M22 21c0-3-2-5-4-5.5"/>',
     me: '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-7 8-7s8 3 8 7"/>'
   };
@@ -127,6 +128,7 @@
     if (can('can_eos')) r.push({ id: 'eos', label: 'End of Sales', short: 'Sales', icon: 'eos' });
     if (can('can_profit')) r.push({ id: 'profit', label: 'Profit', icon: 'profit' });
     if (can('can_eos')) r.push({ id: 'fast', label: 'Fast Moving', short: 'Fast', icon: 'fast' });
+    if (can('can_eos')) r.push({ id: 'stock', label: 'Inventory', short: 'Stock', icon: 'stock' });
     if (me.account.role === 'admin') r.push({ id: 'accounts', label: 'Accounts', icon: 'users' });
     r.push({ id: 'me', label: 'Me', icon: 'me' });
     return r;
@@ -135,7 +137,8 @@
     $('#storeName').textContent = (me.store && me.store.name) || CFG.storeName || 'EMEEG';
     const link = (r, short) => `<a href="#${r.id}" data-r="${r.id}">${svg(r.icon)}<span>${esc(short ? (r.short || r.label) : r.label)}</span></a>`;
     $('#tabs').innerHTML = routes().map((r) => link(r, false)).join('');
-    $('#bottom').innerHTML = routes().map((r) => link(r, true)).join('');
+    // phones: Accounts is opened from the Me page, so the bottom bar stays readable
+    $('#bottom').innerHTML = routes().filter((r) => r.id !== 'accounts').map((r) => link(r, true)).join('');
     drawSyncInfo();
   }
   function drawSyncInfo() {
@@ -155,8 +158,10 @@
   function go() {
     const id = (location.hash || '#home').slice(1).split('/')[0];
     const allowed = routes().map((r) => r.id);
+    if (allowed.includes('stock')) allowed.push('stocklog');      // Stock In log lives under Inventory
     const page = allowed.includes(id) ? id : 'home';
-    $$('[data-r]').forEach((a) => a.classList.toggle('active', a.dataset.r === page));
+    const tab = page === 'stocklog' ? 'stock' : page;
+    $$('[data-r]').forEach((a) => a.classList.toggle('active', a.dataset.r === tab));
     stopTimers();
     every(60000, refreshMe);
     current = page;
@@ -532,6 +537,177 @@
       </div>`).join('')}</div>`;
   }
 
+  // ---------------------------------------------------------------- Inventory (view only)
+  const inv = { search: '', cat: '', status: '', sort: 'name', rows: [], total: 0, data: null };
+  const qty = (n) => (Number(n) || 0).toLocaleString('en-PH', { maximumFractionDigits: 2 });
+  const STATUS = { ok: ['ok', 'In stock'], low: ['low', 'Low'], out: ['out', 'Out of stock'], negative: ['neg', 'Below zero'] };
+  pages.stock = (main) => {
+    const cats = (me.store && me.store.categories) || [];
+    main.innerHTML = `
+      <div class="head">
+        <div><h1>Inventory</h1><div class="sub">Stock on hand from Aronium · <span id="invUpd"></span></div></div>
+        <div class="seg"><a class="on" href="#stock">On hand</a><a href="#stocklog">Stock In log</a></div>
+      </div>
+      <div class="grid kpis" id="invKpis"><div class="card empty">Loading…</div></div>
+      <div class="inv-controls mt">
+        <input class="input inv-search" id="invSearch" type="search" placeholder="Search an item…" value="${esc(inv.search)}">
+        <div class="row">
+          <select class="input inv-sel" id="invCat"><option value="">All categories</option>${cats.concat(['Others']).map((c) => `<option>${esc(c)}</option>`).join('')}</select>
+          <select class="input inv-sel" id="invSort">
+            <option value="name">Sort: A–Z</option><option value="qty">Sort: lowest stock</option>
+            <option value="sold">Sort: most sold (30 days)</option>
+          </select>
+        </div>
+        <div class="seg inv-seg" id="invStatus">
+          <button data-s="">All</button><button data-s="low">Low</button><button data-s="out">Out of stock</button><button data-s="negative">Below zero</button><button data-s="instock">In stock</button>
+        </div>
+      </div>
+      <div id="invInfo" class="small muted" style="margin:10px 0"></div>
+      <div id="invList"><div class="card empty">Loading…</div></div>
+      <div class="center mt"><button class="btn" id="invMore" hidden>Show more</button></div>
+      <p class="small muted mt"><b>Low</b> = at or below the item's reorder point set in Aronium. Fix stock counts in Aronium (Inventory count) — this page only shows them.</p>`;
+    $('#invCat').value = inv.cat; $('#invSort').value = inv.sort;
+    let timer = null;
+    $('#invSearch').oninput = (e) => { clearTimeout(timer); timer = setTimeout(() => { inv.search = e.target.value.trim(); loadInv(); }, 350); };
+    $('#invCat').onchange = (e) => { inv.cat = e.target.value; loadInv(); };
+    $('#invSort').onchange = (e) => { inv.sort = e.target.value; loadInv(); };
+    $$('#invStatus button').forEach((b) => { b.onclick = () => { inv.status = b.dataset.s; drawInvSeg(); loadInv(); }; });
+    $('#invMore').onclick = () => loadInv(false, true);
+    drawInvSeg();
+    loadInv();
+    every(120000, () => loadInv(true));
+  };
+  function drawInvSeg() { $$('#invStatus button').forEach((b) => b.classList.toggle('on', b.dataset.s === inv.status)); }
+  async function loadInv(quiet, more) {
+    const list = $('#invList');
+    if (!list) return;
+    if (!quiet && !more) list.innerHTML = '<div class="card empty">Loading…</div>';
+    const offset = more ? inv.rows.length : 0;
+    const limit = more ? 100 : Math.max(100, quiet ? inv.rows.length : 100);
+    const r = await attempt(() => call('eo_inventory', { p_search: inv.search, p_category: inv.cat, p_status: inv.status, p_sort: inv.sort, p_limit: limit, p_offset: offset }), $('#invMore'));
+    if (!r || current !== 'stock') return;
+    inv.rows = more ? inv.rows.concat(r.rows) : r.rows;
+    inv.total = r.total;
+    const sm = r.summary || {};
+    $('#invUpd').textContent = r.updated_at ? 'updated ' + ago(r.updated_at) : 'not sent yet';
+    $('#invKpis').innerHTML = `
+      <div class="card kpi"><div class="l">Products</div><div class="v">${qty(sm.products)}</div><div class="s">${qty(sm.instock)} in stock</div></div>
+      <a class="card kpi kpi-link" data-go="low"><div class="l">Low stock</div><div class="v ${sm.low ? 'warn-t' : ''}">${qty(sm.low)}</div><div class="s">at or below reorder point</div></a>
+      <a class="card kpi kpi-link" data-go="out"><div class="l">Out of stock</div><div class="v ${sm.out ? 'neg' : ''}">${qty(sm.out)}</div><div class="s">${qty(sm.negative)} below zero</div></a>
+      ${sm.value != null ? `<div class="card kpi"><div class="l">Stock value (cost)</div><div class="v">${peso(sm.value)}</div><div class="s">at selling price: ${peso(sm.retail)}</div></div>` : ''}`;
+    $$('#invKpis [data-go]').forEach((k) => { k.onclick = () => { inv.status = k.dataset.go; drawInvSeg(); loadInv(); }; });
+    $('#invInfo').textContent = `${qty(inv.total)} item(s)${inv.search ? ` matching “${inv.search}”` : ''}${inv.cat ? ' · ' + inv.cat : ''}`;
+    if (!inv.rows.length) {
+      list.innerHTML = `<div class="card empty">${r.updated_at ? 'No items found.' : 'No inventory online yet.<br><span class="small">EMEEG Sync 1.5 on the store PC sends it.</span>'}</div>`;
+    } else {
+      list.innerHTML = `<div class="card inv-card">${inv.rows.map((it) => {
+        const [cls, label] = STATUS[it.status] || STATUS.ok;
+        return `<div class="inv-row">
+          <div class="inv-main"><div class="inv-name">${esc(it.name)}</div>
+            <div class="inv-meta"><span class="chip">${esc(it.category)}</span> <span class="st st-${cls}">${label}</span>
+              ${Number(it.sold30) ? ` · sold ${qty(it.sold30)} in 30 days` : ' · no sales in 30 days'}${Number(it.reorder) ? ` · reorder at ${qty(it.reorder)}` : ''}</div></div>
+          <div class="inv-nums"><b class="${it.qty < 0 ? 'neg' : ''}">${qty(it.qty)}</b><span>on hand</span>
+            <span>₱${qty(it.price)}${it.cost != null ? ` · cost ₱${qty(it.cost)}` : ''}</span></div>
+        </div>`;
+      }).join('')}</div>`;
+    }
+    $('#invMore').hidden = inv.rows.length >= inv.total;
+    if (!$('#invMore').hidden) $('#invMore').textContent = `Show more (${qty(inv.total - inv.rows.length)} left)`;
+  }
+
+  // ---------------------------------------------------------------- Stock In log (view only)
+  // From Aronium: every Quick inventory change (before → after) and every Purchase
+  const sl = { period: '7', from: null, to: null, kind: 'in', search: '', cat: '' };
+  function slRange() {
+    const t = today();
+    if (sl.period === 'today') return [t, t];
+    if (sl.period === '7') return [addDays(t, -6), t];
+    if (sl.period === '30') return [addDays(t, -29), t];
+    if (sl.period === 'month') return [t.slice(0, 8) + '01', t];
+    return [sl.from || addDays(t, -6), sl.to || t];
+  }
+  pages.stocklog = (main) => {
+    const cats = (me.store && me.store.categories) || [];
+    main.innerHTML = `
+      <div class="head">
+        <div><h1>Inventory</h1><div class="sub">Stock In log from Aronium (Quick inventory and Purchases)</div></div>
+        <div class="seg"><a href="#stock">On hand</a><a class="on" href="#stocklog">Stock In log</a></div>
+      </div>
+      <div class="fm-controls">
+        <div class="seg fm-seg" id="slPeriod">
+          <button data-p="today">Today</button><button data-p="7">7 days</button><button data-p="30">30 days</button><button data-p="month">This month</button><button data-p="custom">Pick dates</button>
+        </div>
+        <div class="row" id="slCustom" hidden>
+          <label class="field">From<input class="input" type="date" id="slFrom"></label>
+          <label class="field">To<input class="input" type="date" id="slTo" max="${today()}"></label>
+        </div>
+        <div class="seg" id="slKind"><button data-k="in">Stock in (+)</button><button data-k="out">Stock out (−)</button><button data-k="">All changes</button></div>
+        <input class="input inv-search" id="slSearch" type="search" placeholder="Search an item…" value="${esc(sl.search)}">
+        <select class="input inv-sel" id="slCat"><option value="">All categories</option>${cats.concat(['Others']).map((c) => `<option>${esc(c)}</option>`).join('')}</select>
+      </div>
+      <div class="grid kpis mt" id="slKpis"></div>
+      <div id="slList" class="mt"><div class="card empty">Loading…</div></div>
+      <p class="small muted mt"><b>Stock in</b> = Quick inventory where the new count is higher than before, and Purchases.
+        <b>Stock out</b> = Quick inventory where the count went down (corrections). Sales are not listed here.
+        A barcode typed into the quantity box by mistake is marked ⚠ and left out of the totals.</p>`;
+    $$('#slPeriod button').forEach((b) => { b.onclick = () => { sl.period = b.dataset.p; drawSl(); loadSl(); }; });
+    $$('#slKind button').forEach((b) => { b.onclick = () => { sl.kind = b.dataset.k; drawSl(); loadSl(); }; });
+    let timer = null;
+    $('#slSearch').oninput = (e) => { clearTimeout(timer); timer = setTimeout(() => { sl.search = e.target.value.trim(); loadSl(); }, 350); };
+    $('#slCat').value = sl.cat;
+    $('#slCat').onchange = (e) => { sl.cat = e.target.value; loadSl(); };
+    const [f, t] = slRange();
+    $('#slFrom').value = sl.from || f; $('#slTo').value = sl.to || t;
+    $('#slFrom').onchange = (e) => { sl.from = e.target.value; loadSl(); };
+    $('#slTo').onchange = (e) => { sl.to = e.target.value; loadSl(); };
+    drawSl();
+    loadSl();
+    every(120000, () => loadSl(true));
+  };
+  function drawSl() {
+    $$('#slPeriod button').forEach((b) => b.classList.toggle('on', b.dataset.p === sl.period));
+    $$('#slKind button').forEach((b) => b.classList.toggle('on', b.dataset.k === sl.kind));
+    $('#slCustom').hidden = sl.period !== 'custom';
+  }
+  async function loadSl(quiet) {
+    const list = $('#slList');
+    if (!list) return;
+    let [from, to] = slRange();
+    if (from > to) [from, to] = [to, from];
+    if (!quiet) list.innerHTML = '<div class="card empty">Loading…</div>';
+    const r = await attempt(() => call('eo_stock_log', { p_from: from, p_to: to, p_kind: sl.kind, p_search: sl.search, p_category: sl.cat }));
+    if (!r || current !== 'stocklog') return;
+    const sm = r.summary || {};
+    const q = (n) => (Number(n) || 0).toLocaleString('en-PH', { maximumFractionDigits: 2 });
+    $('#slKpis').innerHTML = `
+      <div class="card kpi"><div class="l">Stock in</div><div class="v">${q(sm.in_entries)}</div><div class="s">time(s) items were added</div></div>
+      <div class="card kpi"><div class="l">Stock out (corrections)</div><div class="v">${q(sm.out_entries)}</div><div class="s">count went down</div></div>
+      <div class="card kpi"><div class="l">Different items</div><div class="v">${q(sm.items)}</div><div class="s">${from === to ? esc(niceDate(from)) : esc(shortDate(from) + ' – ' + shortDate(to))}</div></div>
+      ${sm.in_value != null ? `<div class="card kpi"><div class="l">Value added (cost)</div><div class="v">${peso(sm.in_value)}</div><div class="s">${Number(sm.out_value) ? 'taken away: ' + peso(sm.out_value) : 'cost × quantity added'}</div></div>` : ''}`;
+    const rows = r.rows || [];
+    if (!rows.length) {
+      list.innerHTML = `<div class="card empty">Nothing in this period.${r.first_day ? '' : '<br><span class="small">EMEEG Sync 1.5 on the store PC sends the log.</span>'}</div>`;
+      return;
+    }
+    const byDay = [];
+    for (const e of rows) { let g = byDay[byDay.length - 1]; if (!g || g.day !== e.day) { g = { day: e.day, rows: [] }; byDay.push(g); } g.rows.push(e); }
+    list.innerHTML = byDay.map((g) => `
+      <div class="sl-day">${esc(niceDate(g.day))}</div>
+      <div class="card inv-card">${g.rows.map((e) => {
+        const typo = e.source === 'E';
+        const sign = e.change > 0 ? '+' : '';
+        return `<div class="inv-row${typo ? ' sl-typo' : ''}">
+          <div class="sl-time">${esc(e.time || '')}</div>
+          <div class="inv-main"><div class="inv-name">${esc(e.name)}</div>
+            <div class="inv-meta"><span class="chip">${esc(e.category)}</span>
+              ${typo ? '<span class="st st-low">⚠ barcode typed as quantity</span>' : e.source === 'P' ? '<span class="st st-ok">Purchase</span>' : ''}
+              ${e.before != null ? ` · ${q(e.before)} → <b>${q(e.after)}</b>` : ''} · ${esc(e.user || '')}</div></div>
+          <div class="inv-nums"><b class="${e.change < 0 ? 'neg' : 'pos'}">${sign}${q(e.change)}</b>
+            ${e.cost != null && !typo ? `<span>${peso(Math.abs(e.change) * e.cost)}</span>` : ''}</div>
+        </div>`;
+      }).join('')}</div>`).join('') + (rows.length >= 1000 ? '<p class="small muted">Showing the latest 1,000. Pick fewer days to see the rest.</p>' : '');
+  }
+
   // ---------------------------------------------------------------- Accounts (admin)
   let accounts = [];
   pages.accounts = async (main) => {
@@ -601,7 +777,7 @@
     const a = me.account;
     main.innerHTML = `
       <div class="head"><div><h1>${esc(a.full_name || a.username)}</h1><div class="sub">Logged in as ${esc(a.username)} · ${a.role === 'admin' ? 'Admin' : 'Staff'}</div></div>
-        <button class="btn danger" id="mOut">Log out</button></div>
+        <div class="actions">${a.role === 'admin' ? '<a class="btn" href="#accounts">Accounts</a>' : ''}<button class="btn danger" id="mOut">Log out</button></div></div>
       <div class="card" style="max-width:460px">
         <h2>Change my password</h2>
         <form id="pwForm" class="grid">
